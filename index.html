@@ -47,7 +47,7 @@ font-size:12.5px;font-weight:600;color:#eaf7ee;will-change:transform}
 .tickin .gap{color:rgba(255,255,255,.4);padding:0 14px}
 header .ttl{font-weight:800;font-size:19px;letter-spacing:-.2px;flex:1}
 header .sub{font-size:11px;opacity:.75;font-weight:500;display:block;margin-top:-2px}
-header.brand .hrow{padding-top:calc(15px + env(safe-area-inset-top));padding-bottom:15px;gap:12px}
+header.brand .hrow{padding-top:calc(16px + env(safe-area-inset-top));padding-bottom:18px;gap:12px}
 header.brand .logo{width:46px;height:46px;border-radius:15px;background:rgba(255,255,255,.13);
 border:1px solid rgba(255,255,255,.18);display:grid;place-items:center;flex:none;overflow:hidden}
 header.brand .logo svg{width:32px;height:32px;display:block}
@@ -58,7 +58,7 @@ header.brand .logo img{width:100%;height:100%;object-fit:cover;display:block}
 .logoprev .box img{width:100%;height:100%;object-fit:cover}
 .logoprev .t{font-size:12px;color:var(--muted);line-height:1.6}
 header.brand .ttl{font-size:26px;font-weight:900;line-height:1.12}
-header.brand .sub{font-size:12.5px;opacity:.82;font-weight:600;margin-top:4px;line-height:1.45;white-space:normal}
+header.brand .sub{font-size:12.5px;opacity:.82;font-weight:600;margin-top:8px;line-height:1.45;white-space:normal}
 .back{width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.14);
 display:grid;place-items:center;font-size:20px;flex:none}
 .wrap{padding:16px;max-width:640px;margin:0 auto}
@@ -187,7 +187,7 @@ border:1.5px solid #bbf7d0;width:auto}
 .rails{display:none}
 @media (min-width:1080px){
   .rails{display:block;position:fixed;inset:0;z-index:5;pointer-events:none}
-  .rail{position:absolute;top:92px;bottom:100px;width:clamp(150px,calc((100vw - 700px)/2 - 16px),270px);
+  .rail{position:absolute;top:var(--rt,126px);bottom:var(--rb,104px);width:clamp(150px,calc((100vw - 700px)/2 - 16px),270px);
     display:flex;flex-direction:column;gap:14px}
   .rail.l{right:calc(50% + 336px)}
   .rail.r{left:calc(50% + 336px)}
@@ -201,15 +201,21 @@ border:1.5px solid #bbf7d0;width:auto}
   header .hrow{padding-left:calc((100vw - 640px)/2);padding-right:calc((100vw - 640px)/2)}
   nav{padding-left:calc((100vw - 640px)/2 + 6px);padding-right:calc((100vw - 640px)/2 + 6px)}
 }
+@media (min-width:1080px) and (max-height:720px){
+  .rail .ph:nth-child(3){display:none}
+}
 @media (prefers-reduced-motion:reduce){.rail .ph img{transition:none}}
 .railgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
 .rthumb{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:#eef2ee;border:1.5px solid var(--line)}
 .rthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.rthumb .swap{position:absolute;bottom:0;right:0;left:0;background:rgba(20,83,45,.78);color:#fff;
+font-size:10.5px;font-weight:800;text-align:center;padding:3px 0;cursor:pointer}
 .rthumb .x{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:rgba(220,38,38,.92);
   color:#fff;font-size:12px;display:grid;place-items:center;padding:0;line-height:1}
 .upbtn{display:block;text-align:center;background:var(--green-l);color:var(--green-d);font-weight:800;font-size:14px;
   border-radius:12px;padding:12px;margin:10px 0;cursor:pointer}
 .upbtn input{display:none}
+.upbtn.big{font-size:16px;padding:14px 12px;border-radius:14px;margin:4px 0 2px;border:2px dashed #7bbf8f}
 .backupdlg{border:none;border-radius:18px;padding:18px;max-width:92vw;width:430px;background:#fff;color:#132a1c}
 .backupdlg::backdrop{background:rgba(0,0,0,.45)}
 </style>
@@ -361,6 +367,15 @@ function render(){
   document.getElementById('nav').innerHTML=navView();
   window.scrollTo(0,0);
   sizeTicker();
+  layoutRails();
+}
+function layoutRails(){
+  var r=document.getElementById('rails');if(!r)return;
+  var h=document.querySelector('#app header'),n=document.getElementById('nav');
+  var top=h?h.offsetHeight+22:126;
+  var bot=n?n.offsetHeight+20:104;
+  r.style.setProperty('--rt',Math.round(top)+'px');
+  r.style.setProperty('--rb',Math.round(bot)+'px');
 }
 function sizeTicker(){
   var t=document.querySelector('.tick'),i=document.querySelector('.tickin');
@@ -375,7 +390,7 @@ function sizeTicker(){
   if(!i.animate)return;
   if(i._an)i._an.cancel();
   i._an=i.animate(
-    [{transform:'translateX(0)'},{transform:'translateX(-'+T+'px)'}],
+    [{transform:'translateX(0)'},{transform:'translateX('+T+'px)'}],
     {duration:Math.max(9000,Math.round(T/55*1000)),iterations:Infinity,easing:'linear'});
   t.addEventListener('mouseenter',function(){if(i._an)i._an.pause()});
   t.addEventListener('mouseleave',function(){if(i._an)i._an.play()});
@@ -540,7 +555,7 @@ function pinView(){
 function adminView(){
   var t=S.tab;
   var tabs='<div class="tabs">'+
-    ['crops:المحاصيل','problems:المشاكل','products:المنتجات','services:الاستشارات','settings:الإعدادات'].map(function(x){
+    ['crops:المحاصيل','problems:المشاكل','products:المنتجات','services:الاستشارات','rail:صور الجنب','settings:الإعدادات'].map(function(x){
       var k=x.split(':')[0],l=x.split(':')[1];
       return '<button data-tab="'+k+'" class="'+(t===k?'on':'')+'">'+l+'</button>';
     }).join('')+'</div>';
@@ -549,6 +564,7 @@ function adminView(){
   else if(t==='problems')body=adminProblems();
   else if(t==='products')body=adminProducts();
   else if(t==='services')body=adminServices();
+  else if(t==='rail')body=adminRail();
   else body=adminSettings();
   return header('الإدارة','التعديلات بتتحفظ على الجهاز ده — لنشرها للمزارعين ابعتلي نسخة احتياطية')+
     '<div class="wrap">'+tabs+body+'</div>';
@@ -665,18 +681,24 @@ function adminLogo(){
     '<hr>';
 }
 
-function adminRails(){
-  var up=db.settings.railImages||[];
+function ensureRailOwned(){
+  if(!(db.settings.railImages||[]).length)db.settings.railImages=railPool().slice();
+  return db.settings.railImages;
+}
+function adminRail(){
   var pool=railPool();
+  var mine=(db.settings.railImages||[]).length>0;
   var thumbs=pool.map(function(src,i){
-    var del=up.length?'<button data-delrail="'+i+'" class="x" type="button">✕</button>':'';
-    return '<div class="rthumb"><img src="'+src+'" alt="">'+del+'</div>';
+    return '<div class="rthumb"><img src="'+src+'" alt="">'+
+      '<button class="x" data-delrail="'+i+'" type="button">✕</button>'+
+      '<label class="swap">تغيير<input type="file" accept="image/*" data-railswap="'+i+'" hidden></label></div>';
   }).join('');
-  return '<div class="sec-t"><h3>صور الجنب (على الكمبيوتر)</h3><span>'+pool.length+' صورة</span></div>'+
-    '<div class="hint">بتظهر في الجنب على شاشة الكمبيوتر بس، وبتتبدل لوحدها. لو مرفعتش صور، بيظهر فيها صور المحاصيل.</div>'+
+  return '<div class="note">الصور دي بتظهر في الجنب على شاشة الكمبيوتر بس، وبتتبدل لوحدها. ارفع صور معداتك أو حصادك، وامسح اللي مش عاجبك.</div>'+
+    '<div class="sec-t"><h3>صور الجنب</h3><span>'+pool.length+' صورة</span></div>'+
+    '<label class="upbtn big">＋ إضافة صورة (معدات، حصاد، أي حاجة)<input id="railup" type="file" accept="image/*" multiple></label>'+
     '<div class="railgrid">'+thumbs+'</div>'+
-    '<label class="upbtn">ضيف صور من جهازك (حصاد، تقاوى، محصول)<input id="railup" type="file" accept="image/*" multiple></label>'+
-    (up.length?'<button class="btn ghost" data-railreset="1">رجّع صور المحاصيل</button>':'')+
+    '<div class="hint">دوس «تغيير» على أي صورة تبدّلها، أو ✕ عشان تمسحها. أول ما تعدّل، الصور الافتراضية بتتحول لصورك وتقدر تتحكم فيها كلها.</div>'+
+    (mine?'<button class="btn ghost" data-railreset="1">رجّع صور المحاصيل الافتراضية</button>':'')+
     '<hr>';
 }
 
@@ -689,7 +711,7 @@ function adminSettings(){
     '<label>رقم الواتساب للطلبات</label><input id="sphone" inputmode="tel" placeholder="01xxxxxxxxx" value="'+esc(db.settings.phone)+'">'+
     '<div class="hint">الرقم ده هو اللي هيتبعت عليه زر "اطلب من واتساب" في كل منتج.</div>'+
     '<button class="btn" data-savesettings="1">حفظ</button>'+
-    '<hr>'+adminLogo()+adminRails()+
+    '<hr>'+adminLogo()+
     '<div class="sec-t"><h3>نسخة احتياطية</h3></div>'+
     '<div class="hint">نزّل نسخة من كل بياناتك، أو رجّع نسخة قديمة.</div>'+
     '<button class="btn ghost" data-export="1">تنزيل نسخة احتياطية</button>'+
@@ -812,9 +834,10 @@ document.addEventListener('click',function(e){
   }
   if(d.delrail!==undefined){
     if(!armCheck('rl'+d.delrail,'تحذف الصورة دي؟'+' — دوس تاني للتأكيد'))return;
-    db.settings.railImages=(db.settings.railImages||[]).filter(function(_,i){return String(i)!==String(d.delrail)});
-    if(!db.settings.railImages.length)delete db.settings.railImages;
-    save();buildRails(true);render();toast('تم الحذف');return;
+    var arr=ensureRailOwned();
+    arr.splice(Number(d.delrail),1);
+    if(!arr.length)delete db.settings.railImages;
+    save();buildRails(true);render();toast('اتمسحت الصورة');return;
   }
   if(d.railreset!==undefined){
     if(!armCheck('rlreset','هترجع صور المحاصيل بدل صورك. متأكد؟'+' — دوس تاني للتأكيد'))return;
@@ -886,10 +909,20 @@ document.addEventListener('change',function(e){
     });
     return;
   }
+  var sw=e.target.dataset?e.target.dataset.railswap:null;
+  if(sw!==null&&sw!==undefined&&sw!==''){
+    var sf=e.target.files[0];if(!sf)return;
+    shrinkImage(sf,function(u){
+      if(!u)return;
+      var a=ensureRailOwned();
+      a[Number(sw)]=u;save();buildRails(true);render();toast('اتغيرت الصورة ✅');
+    });
+    return;
+  }
   if(e.target.id==='railup'){
     var fl=Array.prototype.slice.call(e.target.files||[]);
     if(!fl.length)return;
-    if(!db.settings.railImages)db.settings.railImages=[];
+    ensureRailOwned();
     var room=12-db.settings.railImages.length;
     if(room<=0){toast('أقصى ١٢ صورة — امسح صورة الأول');return;}
     var files=fl.slice(0,room),left=files.length;
