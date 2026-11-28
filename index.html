@@ -282,7 +282,8 @@ function load(){
   var s=seed();localStorage.setItem(KEY,JSON.stringify(s));return s;
 }
 var db=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('مساحة التخزين خلصت — امسح صور قديمة')}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('مساحة التخزين خلصت — امسح صور قديمة')}
+  if(typeof syncTouch==='function')syncTouch();}
 function uid(p){return p+'_'+Math.random().toString(36).slice(2,9)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(m){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m];});}
@@ -566,8 +567,9 @@ function adminView(){
   else if(t==='services')body=adminServices();
   else if(t==='rail')body=adminRail();
   else body=adminSettings();
-  return header('الإدارة','التعديلات بتتحفظ على الجهاز ده — لنشرها للمزارعين ابعتلي نسخة احتياطية')+
-    '<div class="wrap">'+tabs+body+'</div>';
+  var sub=fbOn()?(sessGet()?'التعديلات بتظهر للمزارعين على طول':'سجّل الدخول عشان التعديلات تظهر للمزارعين'):'التعديلات بتتحفظ على الجهاز ده — لنشرها للمزارعين ابعتلي نسخة احتياطية';
+  return header('الإدارة',sub)+
+    '<div class="wrap">'+syncBanner()+tabs+body+'</div>';
 }
 
 function adminCrops(){
@@ -711,7 +713,7 @@ function adminSettings(){
     '<label>رقم الواتساب للطلبات</label><input id="sphone" inputmode="tel" placeholder="01xxxxxxxxx" value="'+esc(db.settings.phone)+'">'+
     '<div class="hint">الرقم ده هو اللي هيتبعت عليه زر "اطلب من واتساب" في كل منتج.</div>'+
     '<button class="btn" data-savesettings="1">حفظ</button>'+
-    '<hr>'+adminLogo()+
+    '<hr>'+syncCard()+adminLogo()+
     '<div class="sec-t"><h3>نسخة احتياطية</h3></div>'+
     '<div class="hint">نزّل نسخة من كل بياناتك، أو رجّع نسخة قديمة.</div>'+
     '<button class="btn ghost" data-export="1">تنزيل نسخة احتياطية</button>'+
@@ -720,11 +722,322 @@ function adminSettings(){
     '<button class="btn danger" data-reset="1">رجّع البيانات التجريبية</button>';
 }
 
+/* ---------- cloud sync (Firebase: Firestore + Auth — free Spark plan) ---------- */
+var FBCFG={projectId:'hapi-ee84e',apiKey:'AIzaSyBr5L2Ltv-7DvpOfnGcJhtEOLSS98Bb-e4',authDomain:'hapi-ee84e.firebaseapp.com'};   /* بيتحط هنا بعد إنشاء مشروع Firebase */
+var SESS_KEY='hapi_sess_v1',CACHE_KEY='hapi_cloud_v1',MEDIA_KEY='hapi_media_v1',MPUSH_KEY='hapi_mpush_v1';
+var SYNC={on:false,pulling:false,pushing:false,dirty:false,ts:0,err:'',lastCheck:0,media:{},mediaLoaded:false,pushed:{}};
+function fbOn(){return !!(FBCFG.projectId&&FBCFG.apiKey)}
+function fbBase(){return 'https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(FBCFG.projectId)+'/databases/(default)/documents/'}
+function stGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function stSet(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}
+function stDel(k){try{localStorage.removeItem(k)}catch(e){}}
+function sessGet(){try{var s=JSON.parse(stGet(SESS_KEY)||'null');return s&&s.rt?s:null}catch(e){return null}}
+function sessSet(s){stSet(SESS_KEY,JSON.stringify(s))}
+function sessClear(){stDel(SESS_KEY)}
+function fbErr(j){
+  var m=(j&&j.error&&j.error.message)||String(j||'');
+  if(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND|INVALID_EMAIL|MISSING_PASSWORD/.test(m))return 'الإيميل أو الباسورد غلط';
+  if(/TOO_MANY_ATTEMPTS_TRY_LATER/.test(m))return 'محاولات كتير — استنى شوية وجرب';
+  if(/OPERATION_NOT_ALLOWED/.test(m))return 'لازم تفعّل Email/Password من Firebase';
+  if(/API_KEY_INVALID|API key not valid/.test(m))return 'إعدادات المشروع غلط (apiKey)';
+  if(/PERMISSION_DENIED|Missing or insufficient permissions/.test(m))return 'مش مسموح — راجع قواعد Firestore';
+  if(/NOT_FOUND/.test(m))return 'المشروع أو القاعدة مش موجودة';
+  if(/Failed to fetch|NetworkError/.test(m))return 'مفيش نت';
+  if(/RESOURCE_EXHAUSTED|Quota exceeded/.test(m))return 'خلصت حصة اليوم من السيرفر — جرب بكره';
+  if(/UNAVAILABLE|DEADLINE_EXCEEDED/.test(m))return 'السيرفر مشغول — جرب تاني';
+  return m||'مشكلة في الاتصال';
+}
+function authTok(){
+  var s=sessGet();
+  if(!s)return Promise.reject(new Error('مش متصل'));
+  if(s.t&&s.exp&&Date.now()<s.exp-60000)return Promise.resolve(s.t);
+  return fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(FBCFG.apiKey),{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(s.rt)
+  }).then(function(r){return r.json()}).then(function(j){
+    if(!j.id_token){sessClear();throw new Error('خلصت الجلسة — سجّل دخول تاني')}
+    s.t=j.id_token;s.rt=j.refresh_token||s.rt;s.exp=Date.now()+(Number(j.expires_in||3600)*1000);sessSet(s);
+    return s.t;
+  });
+}
+function fbSignIn(email,pw){
+  return fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(FBCFG.apiKey),{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email:email,password:pw,returnSecureToken:true})
+  }).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(fbErr(j));return j})})
+  .then(function(j){
+    sessSet({t:j.idToken,rt:j.refreshToken,exp:Date.now()+Number(j.expiresIn||3600)*1000,email:j.email||email,uid:j.localId});
+    SYNC.err='';return j;
+  });
+}
+function fsGet(path){
+  return fetch(fbBase()+path+'?key='+encodeURIComponent(FBCFG.apiKey)).then(function(r){
+    if(r.status===404)return null;
+    return r.json().then(function(j){
+      if(!r.ok)throw new Error(fbErr(j));
+      var f=(j&&j.fields)||{};
+      var v=f.payload?f.payload.stringValue:(f.src?f.src.stringValue:null);
+      return v==null?null:v;
+    });
+  });
+}
+function fsSet(path,field,val){
+  return authTok().then(function(tok){
+    var body={fields:{}};body.fields[field]={stringValue:val};
+    return fetch(fbBase()+path+'?updateMask.fieldPaths='+field+'&key='+encodeURIComponent(FBCFG.apiKey),{
+      method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},
+      body:JSON.stringify(body)
+    }).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(fbErr(j));return j})});
+  });
+}
+function h32(s){var h=5381;for(var i=0;i<s.length;i++)h=((h*33)^s.charCodeAt(i))>>>0;return h.toString(36)+'x'+s.length.toString(36)}
+var BAKED=null;
+function bakedMap(){
+  if(BAKED)return BAKED;
+  BAKED={};
+  (function walk(o){
+    if(o==null)return;
+    if(typeof o==='string'){if(o.slice(0,5)==='data:')BAKED[h32(o)]=o;return}
+    if(Array.isArray(o)){o.forEach(walk);return}
+    if(typeof o==='object'){for(var k in o)if(Object.prototype.hasOwnProperty.call(o,k))walk(o[k])}
+  })(seed());
+  return BAKED;
+}
+function mediaCache(){
+  if(!SYNC.mediaLoaded){
+    try{SYNC.media=JSON.parse(stGet(MEDIA_KEY)||'{}')||{}}catch(e){SYNC.media={}}
+    SYNC.mediaLoaded=true;
+  }
+  return SYNC.media;
+}
+function mediaPut(id,v){
+  var m=mediaCache();m[id]=v;
+  var all='';try{all=JSON.stringify(m)}catch(e){all=''}
+  if(all.length>2200000){
+    var ks=Object.keys(m),keep={};
+    ks.slice(Math.max(0,ks.length-12)).forEach(function(k){keep[k]=m[k]});
+    SYNC.media=keep;all=JSON.stringify(keep);
+  }
+  if(!stSet(MEDIA_KEY,all)){SYNC.media={};stDel(MEDIA_KEY)}
+}
+function packDB(obj){
+  var media={};
+  (function walk(x){
+    if(x==null)return;
+    if(typeof x==='string')return;
+    if(Array.isArray(x)){
+      for(var i=0;i<x.length;i++){
+        var v=x[i];
+        if(typeof v==='string'&&v.slice(0,5)==='data:'){var id=h32(v);media[id]=v;x[i]='@m:'+id}
+        else walk(v);
+      }
+      return;
+    }
+    if(typeof x==='object'){
+      for(var k in x){
+        if(!Object.prototype.hasOwnProperty.call(x,k))continue;
+        var w=x[k];
+        if(typeof w==='string'&&w.slice(0,5)==='data:'){var id2=h32(w);media[id2]=w;x[k]='@m:'+id2}
+        else walk(w);
+      }
+    }
+  })(obj);
+  return {db:obj,media:media};
+}
+function unpackDB(packed){
+  var out=JSON.parse(JSON.stringify(packed)),ids={};
+  (function walk(x){
+    if(x==null)return;
+    if(typeof x==='string'){if(x.slice(0,3)==='@m:')ids[x.slice(3)]=1;return}
+    if(Array.isArray(x)){x.forEach(walk);return}
+    if(typeof x==='object'){for(var k in x)if(Object.prototype.hasOwnProperty.call(x,k))walk(x[k])}
+  })(out);
+  var m=mediaCache(),bm=bakedMap();
+  var missing=Object.keys(ids).filter(function(id){return !m[id]&&!bm[id]});
+  var chain=Promise.resolve();
+  missing.forEach(function(id){
+    chain=chain.then(function(){
+      return fsGet('media/'+id).then(function(v){if(v)mediaPut(id,v)}).catch(function(){});
+    });
+  });
+  return chain.then(function(){
+    var cache=mediaCache();
+    var fix=function(s){var id=s.slice(3);return cache[id]||bm[id]||''};
+    (function walk(x){
+      if(x==null)return;
+      if(typeof x==='string')return;
+      if(Array.isArray(x)){
+        for(var i=0;i<x.length;i++){
+          var v=x[i];
+          if(typeof v==='string'&&v.slice(0,3)==='@m:')x[i]=fix(v);else walk(v);
+        }
+        return;
+      }
+      if(typeof x==='object'){
+        for(var k in x){
+          if(!Object.prototype.hasOwnProperty.call(x,k))continue;
+          var w=x[k];
+          if(typeof w==='string'&&w.slice(0,3)==='@m:')x[k]=fix(w);else walk(w);
+        }
+      }
+    })(out);
+    return out;
+  });
+}
+function cacheMeta(){
+  var dirty=SYNC.dirty?'1':'';
+  stSet(CACHE_KEY,JSON.stringify({ts:SYNC.ts,dirty:dirty}));
+}
+function syncPull(force){
+  if(!fbOn()||SYNC.pulling)return Promise.resolve(false);
+  if(SYNC.dirty&&!force)return Promise.resolve(false);
+  SYNC.pulling=true;
+  return fsGet('site/data').then(function(raw){
+    if(!raw)return false;
+    var p;try{p=JSON.parse(raw)}catch(e){return false}
+    if(!p||!p.db)return false;
+    if(!force&&p.ts&&p.ts<=SYNC.ts)return false;
+    return unpackDB(p.db).then(function(clean){
+      if(!clean)return false;
+      db=clean;
+      try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}
+      SYNC.ts=p.ts||Date.now();SYNC.dirty=false;SYNC.err='';cacheMeta();
+      buildRails(true);render();
+      return true;
+    });
+  }).catch(function(e){
+    SYNC.err=String((e&&e.message)||e);
+    return false;
+  }).then(function(r){SYNC.pulling=false;return r});
+}
+function syncPush(silent){
+  if(!fbOn()||SYNC.pushing)return Promise.resolve(false);
+  if(!sessGet())return Promise.resolve(false);
+  SYNC.pushing=true;
+  var packed=packDB(JSON.parse(JSON.stringify(db)));
+  var ids=Object.keys(packed.media);
+  var chain=Promise.resolve();
+  ids.forEach(function(id){
+    if(SYNC.pushed[id])return;
+    chain=chain.then(function(){
+      return fsSet('media/'+id,'src',packed.media[id]).then(function(){SYNC.pushed[id]=1});
+    });
+  });
+  var stamp=Date.now();
+  return chain.then(function(){
+    return fsSet('site/data','payload',JSON.stringify({ts:stamp,v:1,db:packed.db}));
+  }).then(function(){
+    SYNC.ts=stamp;SYNC.dirty=false;SYNC.err='';
+    stSet(MPUSH_KEY,JSON.stringify(SYNC.pushed));cacheMeta();
+    if(!silent)toast('اتحفظ وظهر للمزارعين ✅');
+    return true;
+  }).catch(function(e){
+    SYNC.err=String((e&&e.message)||e);SYNC.dirty=true;cacheMeta();
+    if(!silent)toast('مش رفعت للسيرفر: '+SYNC.err);
+    return false;
+  }).then(function(r){SYNC.pushing=false;return r});
+}
+function syncTouch(){
+  if(!fbOn())return;
+  SYNC.dirty=true;cacheMeta();
+  if(!sessGet())return;
+  clearTimeout(syncTouch._t);
+  syncTouch._t=setTimeout(function(){
+    syncPush(true).then(function(ok){if(ok)toast('اتحفظ وظهر للمزارعين ✅')});
+  },900);
+}
+function syncBoot(){
+  SYNC.on=fbOn();
+  if(!fbOn())return;
+  try{var c=JSON.parse(stGet(CACHE_KEY)||'null');if(c&&c.ts)SYNC.ts=c.ts;if(c&&c.dirty)SYNC.dirty=true}catch(e){}
+  try{SYNC.pushed=JSON.parse(stGet(MPUSH_KEY)||'{}')||{}}catch(e){SYNC.pushed={}}
+  mediaCache();
+  setTimeout(function(){syncPull(false)},400);
+  document.addEventListener('visibilitychange',function(){
+    if(document.hidden)return;
+    if(Date.now()-(SYNC.lastCheck||0)<60000)return;
+    SYNC.lastCheck=Date.now();
+    if(!SYNC.dirty&&fbOn())syncPull(false);
+  });
+}
+function syncBanner(){
+  if(!fbOn())return '';
+  var s=sessGet();
+  if(!s)return '<div class="note" style="background:#fef3c7;border-color:#fcd34d">التعديلات بتتحفظ على جهازك بس دلوقتي. سجّل الدخول من الإعدادات مرة واحدة عشان تظهر للمزارعين على طول.</div>';
+  if(SYNC.dirty)return '<div class="note" style="background:#fef3c7;border-color:#fcd34d">فيه تعديلات لسه مش مرفوعة. <button class="btn" style="margin-top:8px" data-fbpush="1">ارفع دلوقتي</button></div>';
+  return '';
+}
+function syncCard(){
+  if(!fbOn())return '<div class="sec-t"><h3>المزامنة</h3><span>مقفولة</span></div>'+
+    '<div class="hint">لسه محتاجة إعدادات Firebase. بعد ما تتظبط، كل تعديل بيتحفظ على السيرفر ويظهر للمزارعين على طول.</div><hr>';
+  var s=sessGet();
+  var when=SYNC.ts?new Date(SYNC.ts).toLocaleString('ar-EG'):'—';
+  var html='<div class="sec-t"><h3>المزامنة</h3><span>'+(s?'متصل':'مش متصل')+'</span></div>';
+  html+='<div class="hint">'+(s?'الحساب: '+esc(s.email||'')+' — أي تعديل بيتحفظ ويظهر للمزارعين على طول.':'مش متصل — التعديلات بتتحفظ على جهازك بس.')+'</div>';
+  html+='<div class="hint">آخر رفع للسيرفر: '+when+'</div>';
+  if(s){
+    html+='<button class="btn" data-fbpush="1">ارفع كل حاجة دلوقتي</button>'+
+      '<button class="btn ghost" data-fbtest="1">اختبار الاتصال</button>'+
+      '<button class="btn ghost" data-fbout="1">تسجيل خروج</button>';
+  }else{
+    html+='<button class="btn" data-fbsignin="1">تسجيل الدخول</button>'+
+      '<button class="btn ghost" data-fbtest="1">اختبار الاتصال</button>';
+  }
+  if(SYNC.err)html+='<div class="hint" style="color:#b91c1c">آخر مشكلة: '+esc(SYNC.err)+'</div>';
+  return html+'<hr>';
+}
+function signInSheet(then){
+  var dlg=document.createElement('dialog');dlg.className='backupdlg';
+  dlg.innerHTML='<b style="display:block;margin-bottom:6px">تسجيل دخول الإدارة</b>'+
+    '<div class="hint" style="margin:0 0 10px">حساب Firebase بتاعك — مرة واحدة على كل جهاز. الباسورد مش بيتحفظ في الموقع.</div>'+
+    '<label>الإيميل</label><input id="fbem" type="email" autocomplete="username" dir="ltr" placeholder="name@gmail.com">'+
+    '<label>الباسورد</label><input id="fbpw" type="password" autocomplete="current-password" dir="ltr">'+
+    '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn" id="fbgo" type="button">دخول</button>'+
+    '<button class="btn ghost" id="fbcancel" type="button">إلغاء</button></div>'+
+    '<div class="hint" id="fberr" style="color:#b91c1c"></div>';
+  document.body.appendChild(dlg);
+  if(dlg.showModal)dlg.showModal();
+  var close=function(){try{dlg.close()}catch(e){}dlg.remove()};
+  dlg.querySelector('#fbcancel').onclick=function(){close();if(then)then(false)};
+  dlg.querySelector('#fbgo').onclick=function(){
+    var em=dlg.querySelector('#fbem').value.trim(),pw=dlg.querySelector('#fbpw').value;
+    var er=dlg.querySelector('#fberr'),go=dlg.querySelector('#fbgo');
+    if(!em||!pw){er.textContent='اكتب الإيميل والباسورد';return}
+    if(!fbOn()){er.textContent='إعدادات Firebase مش موجودة في الملف';return}
+    go.textContent='بيدخل...';er.textContent='';
+    fbSignIn(em,pw).then(function(){
+      close();toast('اتصلت بالسيرفر ✅');render();
+      if(then)then(true);
+    }).catch(function(e){er.textContent=(e&&e.message)||'مشكلة';go.textContent='دخول'});
+  };
+}
+
 /* ---------- events ---------- */
 document.addEventListener('click',function(e){
-  var t=e.target.closest('[data-adminlink],[data-pinset],[data-pinopen],[data-go],[data-crop],[data-problem],[data-nav],[data-tab],[data-savecrop],[data-saveprob],[data-saveprod],[data-savesettings],[data-delcrop],[data-delprob],[data-delprod],[data-addprob],[data-addprod],[data-export],[data-reset],[data-settings],[data-savesvc],[data-delsvc],[data-savepay],[data-delrail],[data-railreset],[data-logoreset]');
+  var t=e.target.closest('[data-adminlink],[data-pinset],[data-pinopen],[data-go],[data-crop],[data-problem],[data-nav],[data-tab],[data-savecrop],[data-saveprob],[data-saveprod],[data-savesettings],[data-delcrop],[data-delprob],[data-delprod],[data-addprob],[data-addprod],[data-export],[data-reset],[data-settings],[data-savesvc],[data-delsvc],[data-savepay],[data-delrail],[data-railreset],[data-logoreset],[data-fbsignin],[data-fbpush],[data-fbtest],[data-fbout]');
   if(!t)return;
   var d=t.dataset;
+  if(d.fbsignin!==undefined){
+    signInSheet(function(ok){if(ok)syncPush(true).then(function(r){if(r)toast('اترفع كله ✅')})});
+    return;
+  }
+  if(d.fbout!==undefined){
+    sessClear();render();toast('اتقفلت المزامنة');return;
+  }
+  if(d.fbtest!==undefined){
+    toast('بختبر الاتصال...');
+    fsGet('site/data').then(function(raw){
+      SYNC.err='';render();
+      toast(raw?'الاتصال شغال ✅':'الاتصال شغال — لسه مفيش بيانات مرفوعة');
+    }).catch(function(e){
+      SYNC.err=String((e&&e.message)||e);render();toast('الاتصال فشل: '+SYNC.err);
+    });
+    return;
+  }
+  if(d.fbpush!==undefined){
+    if(!sessGet()){signInSheet(function(ok){if(ok)syncPush(true).then(function(r){if(r)toast('اترفع كله ✅')})});return}
+    toast('برفع...');syncPush(false);return;
+  }
   if(d.adminlink!==undefined){
     if(unlocked){try{localStorage.removeItem(ADMIN_KEY)}catch(e){} unlocked=false;S.view='home';toast('اتقفلت الإدارة');render();}
     else{S.view='pin';render();}
@@ -960,6 +1273,7 @@ function applyHash(){
 applyHash();
 render();
 buildRails();
+syncBoot();
 </script>
 </body>
 </html>
