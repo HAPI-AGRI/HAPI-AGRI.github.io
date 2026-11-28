@@ -218,6 +218,18 @@ font-size:10.5px;font-weight:800;text-align:center;padding:3px 0;cursor:pointer}
 .upbtn.big{font-size:16px;padding:14px 12px;border-radius:14px;margin:4px 0 2px;border:2px dashed #7bbf8f}
 .backupdlg{border:none;border-radius:18px;padding:18px;max-width:92vw;width:430px;background:#fff;color:#132a1c}
 .backupdlg::backdrop{background:rgba(0,0,0,.45)}
+.qty{display:flex;align-items:center;gap:10px;margin:12px 0 8px}
+.qty .qb{width:42px;height:42px;border-radius:12px;background:var(--green-l);color:var(--green-d);font-size:24px;font-weight:800;line-height:1}
+.qty .qn{min-width:34px;text-align:center;font-size:20px;font-weight:800}
+.qty .qadd{flex:1;height:42px;border-radius:12px;background:var(--green);color:#fff;font-weight:800;font-size:15px}
+.incart{font-size:12px;color:var(--green-d);font-weight:700;margin:0 0 6px}
+.cartbox{background:#fff;border:1.5px solid var(--green-m);border-radius:16px;padding:12px 14px;margin-bottom:16px}
+.cartbox h3{margin:0 0 8px;font-size:16px;color:var(--green-d)}
+.crow{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.crow .cn{flex:1;font-weight:700}.crow .cq{color:var(--muted);white-space:nowrap}.crow .cp{font-weight:800;white-space:nowrap}
+.crow .cx{width:26px;height:26px;border-radius:50%;background:#fee2e2;color:#b91c1c;font-size:13px;font-weight:800}
+.ctot{display:flex;justify-content:space-between;font-size:17px;font-weight:900;padding-top:10px;border-top:2px solid var(--green-m);margin-top:4px}
+.cartchip{display:block;width:100%;text-align:right;background:var(--green-l);color:var(--green-d);font-weight:800;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:14px}
 </style>
 </head>
 <body>
@@ -424,7 +436,7 @@ function homeView(){
   }).join('');
   var total=db.products.length;
   return header(db.settings.appName,db.settings.tagline,null,true)+
-    '<div class="wrap">'+
+    '<div class="wrap">'+cartBox()+
       '<div class="hero"><h2>اختار محصولك</h2><p>شوف محصولك واعرف إيه الأمراض والحشائش اللي بتسببله ضرر وهتلاقي العلاج المناسب والجرعة والسعر العادل</p></div>'+
       '<button class="row" data-nav="consult" style="background:linear-gradient(135deg,#15803d,#14532d);border:none;color:#fff;margin-bottom:18px">'+
         '<div class="ico" style="font-size:24px">💬</div>'+
@@ -478,12 +490,15 @@ function problemView(){
         (x.company?'<div class="spec">الشركة<b>'+esc(x.company)+'</b></div>':'')+
         (x.reg?'<div class="spec">رقم التسجيل<b>'+esc(x.reg)+'</b></div>':'')+
       '</div>'+
+      '<div class="incart" data-incart="'+x.id+'"'+(cartGet()[x.id]?'':' style="display:none"')+'>'+(cartGet()[x.id]?'في السلة: '+ar(cartGet()[x.id]):'')+'</div>'+
+      '<div class="qty"><button class="qb" data-qm="'+x.id+'" type="button" aria-label="نقص">−</button><span class="qn" data-qn="'+x.id+'">'+ar(PEND[x.id]||1)+'</span><button class="qb" data-qp="'+x.id+'" type="button" aria-label="زوّد">+</button>'+
+      '<button class="qadd" data-addcart="'+x.id+'" type="button">إضافة للسلة</button></div>'+
       (wa?'<a class="btn" href="'+wa+'" target="_blank" rel="noopener">اطلب من واتساب</a>':(unlocked?
         '<button class="btn ghost" data-settings="1">حدّد رقم الواتساب في الإعدادات عشان زر الطلب يشتغل</button>':''))+
     '</div>';
   }).join('');
   return header(p.name,TYPES[p.type]||'',('crop'))+
-    '<div class="wrap">'+
+    '<div class="wrap">'+cartChip()+
       (p.img?'<img class="dimg" src="'+p.img+'">':'')+
       (p.symptoms?'<div class="note"><b>الأعراض:</b> '+esc(p.symptoms)+'</div>':'')+
       (list.filter(function(z){return z.src==='book'}).length?'<div class="note" style="background:#eff6ff;color:#1e3a8a;border:1.5px solid #bfdbfe"><b>مصدر البيانات:</b> التوصيات المعتمدة لمكافحة الآفات الزراعية — لجنة مبيدات الآفات الزراعية ٢٠٢٦. راجع الجرعة قبل النشر.</div>':'')+
@@ -1011,6 +1026,77 @@ function signInSheet(then){
     }).catch(function(e){er.textContent=(e&&e.message)||'مشكلة';go.textContent='دخول'});
   };
 }
+
+/* ---------- cart (farmer-local only, never synced) ---------- */
+var CART_KEY='hapi_cart_v1',PEND={};
+function cartGet(){try{var c=JSON.parse(localStorage.getItem(CART_KEY)||'{}');return c&&typeof c==='object'?c:{}}catch(e){return {}}}
+function cartSet(c){try{localStorage.setItem(CART_KEY,JSON.stringify(c))}catch(e){}}
+function ar(n){return Number(n).toLocaleString('ar-EG')}
+function cartItems(){
+  var c=cartGet(),out=[];
+  Object.keys(c).forEach(function(id){
+    var p=db.products.filter(function(x){return x.id===id})[0],q=Number(c[id])||0;
+    if(p&&q>0)out.push({p:p,q:q});
+  });
+  return out;
+}
+function cartTotals(){
+  var its=cartItems(),t=0,np=0,n=0;
+  its.forEach(function(i){n+=i.q;var pr=parseFloat(i.p.price);if(pr>0)t+=pr*i.q;else np++});
+  return {items:its,total:t,noprice:np,count:n};
+}
+function cartBox(){
+  var T=cartTotals();
+  if(!T.items.length)return '';
+  var rows=T.items.map(function(i){
+    var pr=parseFloat(i.p.price);
+    return '<div class="crow"><div class="cn">'+esc(i.p.tradeName)+'</div><div class="cq">× '+ar(i.q)+'</div>'+
+      '<div class="cp">'+(pr>0?money(pr*i.q):'السعر عند الطلب')+'</div>'+
+      '<button class="cx" data-cartdel="'+i.p.id+'" aria-label="شيل">✕</button></div>';
+  }).join('');
+  var lines=T.items.map(function(i){var pr=parseFloat(i.p.price);return '• '+i.p.tradeName+' × '+i.q+(pr>0?' = '+(pr*i.q)+' ج.م':'')}).join('\n');
+  var wa=waLink('طلب من حابي:\n'+lines+'\nالإجمالي: '+T.total+' ج.م'+(T.noprice?' (+ '+T.noprice+' بدون سعر)':''));
+  return '<div class="cartbox"><h3>🧺 سلتك ('+ar(T.count)+')</h3>'+rows+
+    '<div class="ctot"><span>الإجمالي</span><span>'+money(T.total)+'</span></div>'+
+    (T.noprice?'<div class="hint" style="margin:6px 0 0">'+ar(T.noprice)+' منتج مالوش سعر لسه، مش داخل في الإجمالي.</div>':'')+
+    (wa?'<a class="btn" style="margin-top:10px" href="'+wa+'" target="_blank" rel="noopener">ابعت الطلب على واتساب</a>':'')+
+    '<button class="btn ghost" style="margin-top:8px" data-cartclear="1">فضّي السلة</button></div>';
+}
+function cartChip(){
+  var T=cartTotals();
+  if(!T.items.length)return '<button class="cartchip" id="cartchip" data-cartopen="1" style="display:none"></button>';
+  return '<button class="cartchip" id="cartchip" data-cartopen="1">🧺 السلة: '+ar(T.count)+' · الإجمالي '+money(T.total)+' — اضغط تشوفها</button>';
+}
+function cartChipUpdate(){
+  var el=document.getElementById('cartchip');if(!el)return;
+  var T=cartTotals();
+  if(!T.items.length){el.style.display='none';return}
+  el.style.display='block';
+  el.textContent='🧺 السلة: '+ar(T.count)+' · الإجمالي '+money(T.total)+' — اضغط تشوفها';
+}
+document.addEventListener('click',function(e){
+  var t=e.target.closest('[data-qp],[data-qm],[data-addcart],[data-cartdel],[data-cartclear],[data-cartopen]');
+  if(!t)return;
+  var d=t.dataset,id;
+  if(d.qp!==undefined||d.qm!==undefined){
+    id=d.qp!==undefined?d.qp:d.qm;
+    var q=(PEND[id]||1)+(d.qp!==undefined?1:-1);
+    q=Math.max(1,Math.min(99,q));PEND[id]=q;
+    var el=document.querySelector('[data-qn="'+id+'"]');if(el)el.textContent=ar(q);
+    return;
+  }
+  if(d.addcart!==undefined){
+    id=d.addcart;var c=cartGet(),n=PEND[id]||1;
+    c[id]=Math.min(99,(Number(c[id])||0)+n);cartSet(c);PEND[id]=1;
+    var qn=document.querySelector('[data-qn="'+id+'"]');if(qn)qn.textContent=ar(1);
+    var ic=document.querySelector('[data-incart="'+id+'"]');if(ic){ic.style.display='block';ic.textContent='في السلة: '+ar(c[id])}
+    cartChipUpdate();toast('اتضافت للسلة ✅ ('+ar(c[id])+')');
+    return;
+  }
+  if(d.cartdel!==undefined){var c2=cartGet();delete c2[d.cartdel];cartSet(c2);render();return}
+  if(d.cartclear!==undefined){cartSet({});render();toast('السلة اتفضّت');return}
+  if(d.cartopen!==undefined){S.view='home';render();return}
+});
 
 /* ---------- events ---------- */
 document.addEventListener('click',function(e){
