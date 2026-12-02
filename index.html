@@ -340,6 +340,23 @@ header.pharaoh .ttl{text-shadow:0 1px 8px rgba(0,0,0,.55)}
 .ordrow{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #e6ebe7;border-radius:10px;padding:6px 10px;margin-bottom:6px}
 .ordrow .on{flex:1;font-size:14px}
 .ordrow button{width:34px;height:30px;border-radius:8px;border:1px solid #dfe6e1;background:#f7faf8;font-size:15px}
+
+/* ---------- drag to reorder crops ---------- */
+.ordrow{position:relative;transition:background .15s}
+.ordrow .ohandle{touch-action:none;-webkit-user-select:none;user-select:none;cursor:grab;
+  width:38px;height:34px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+  border:1px solid #dfe6e1;border-radius:9px;background:#f2f6f3;color:#7c8f82;padding:0}
+.ordrow .ohandle:active{cursor:grabbing;background:#e6efe9}
+.ordrow .ohandle svg{width:16px;height:16px;display:block}
+.ordrow .on{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ordrow .oarrows{display:flex;gap:4px;flex:0 0 auto}
+.ordrow .oarrows button{width:30px;height:28px;font-size:11px;color:#8a9a90;background:#f8faf9;border-color:#e8ede9}
+.ordrow.odrag{opacity:.35;background:#eef4ef}
+.oghost{position:fixed;left:8px;right:8px;z-index:9999;pointer-events:none;margin:0;
+  background:#fff;border:1px solid #cfe0d4;border-radius:10px;box-shadow:0 10px 26px rgba(20,60,35,.22);
+  transform:scale(1.02);opacity:.97}
+body.odragging{-webkit-user-select:none;user-select:none;cursor:grabbing}
+body.odragging .ordrow{transition:transform .12s ease}
 </style>
 </head>
 <body>
@@ -404,6 +421,7 @@ function load(){
   var s=seed();localStorage.setItem(KEY,JSON.stringify(s));return s;
 }
 var db=load();
+(function scrub(o){if(o==null)return;if(typeof o==='string')return;if(Array.isArray(o)){for(var i=0;i<o.length;i++){if(typeof o[i]==='string'&&o[i].slice(0,3)==='@m:')o[i]='';else scrub(o[i])}return}if(typeof o==='object'){for(var k in o){if(!Object.prototype.hasOwnProperty.call(o,k))continue;if(typeof o[k]==='string'&&o[k].slice(0,3)==='@m:')o[k]='';else scrub(o[k])}}})(db);
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('مساحة التخزين خلصت — امسح صور قديمة')}
   if(typeof syncTouch==='function')syncTouch();}
 function uid(p){return p+'_'+Math.random().toString(36).slice(2,9)}
@@ -614,11 +632,84 @@ function cropOrdered(){
   });
 }
 function toggleGroup(k){S.openGroup=(S.openGroup===k?'':k);render();}
-function mvCrop(id,dir){
+/* ---------- drag to reorder crops (touch + mouse) ---------- */
+var GRIP_SVG='<svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="7" cy="4.5" r="1.6"/><circle cx="13" cy="4.5" r="1.6"/><circle cx="7" cy="10" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="7" cy="15.5" r="1.6"/><circle cx="13" cy="15.5" r="1.6"/></g></svg>';
+var DRAG=null;
+function ordRowsOf(g){
+  return Array.prototype.slice.call(document.querySelectorAll('.ordrow[data-oid]')).filter(function(r){
+    return !g||r.getAttribute('data-g')===g;
+  });
+}
+function ordStart(e){
+  var h=e.target&&e.target.closest?e.target.closest('[data-odrag]'):null;
+  if(!h)return;
+  var row=h.closest('.ordrow');if(!row)return;
+  e.preventDefault();
+  var r=row.getBoundingClientRect();
+  DRAG={id:h.getAttribute('data-odrag'),g:row.getAttribute('data-g'),el:row,offY:e.clientY-r.top,ghost:null};
+  var g=row.cloneNode(true);
+  g.className+=' oghost';
+  g.style.width=r.width+'px';
+  g.style.top=(e.clientY-DRAG.offY)+'px';
+  document.body.appendChild(g);DRAG.ghost=g;
+  row.classList.add('odrag');
+  document.body.classList.add('odragging');
+  window.addEventListener('pointermove',ordMove,{passive:false});
+  window.addEventListener('pointerup',ordEnd);
+  window.addEventListener('pointercancel',ordEnd);
+}
+function ordMove(e){
+  if(!DRAG)return;
+  e.preventDefault();
+  DRAG.ghost.style.top=(e.clientY-DRAG.offY)+'px';
+  var rows=ordRowsOf(DRAG.g).filter(function(r){return r!==DRAG.el});
+  var target=null;
+  for(var i=0;i<rows.length;i++){
+    var b=rows[i].getBoundingClientRect();
+    if(e.clientY<b.top+b.height/2){target=rows[i];break}
+  }
+  var parent=DRAG.el.parentNode;
+  if(target){
+    if(target!==DRAG.el.nextElementSibling)parent.insertBefore(DRAG.el,target);
+  }else{
+    var last=rows[rows.length-1];
+    if(last&&last!==DRAG.el&&last.nextElementSibling!==DRAG.el)parent.insertBefore(DRAG.el,last.nextElementSibling);
+  }
+}
+function ordEnd(){
+  if(!DRAG)return;
+  var d=DRAG;DRAG=null;
+  window.removeEventListener('pointermove',ordMove);
+  window.removeEventListener('pointerup',ordEnd);
+  window.removeEventListener('pointercancel',ordEnd);
+  if(d.ghost&&d.ghost.parentNode)d.ghost.parentNode.removeChild(d.ghost);
+  d.el.classList.remove('odrag');
+  document.body.classList.remove('odragging');
+  var rows=ordRowsOf(d.g).map(function(r){return r.getAttribute('data-oid')});
   var list=cropOrdered().map(function(c){return c.id});
-  var i=list.indexOf(id);if(i<0)return;
-  var j=i+dir;if(j<0||j>=list.length)return;
-  var t=list[i];list[i]=list[j];list[j]=t;
+  var slots=[];
+  list.forEach(function(id,i){if(rows.indexOf(id)>-1)slots.push(i)});
+  var changed=false;
+  slots.forEach(function(s,i){if(list[s]!==rows[i]){list[s]=rows[i];changed=true}});
+  if(!changed)return;
+  if(!db.settings)db.settings={};
+  db.settings.cropOrder=list;
+  save();render();
+  if(typeof toast==='function')toast('اتحفظ الترتيب ✅');
+}
+document.addEventListener('pointerdown',ordStart,{passive:false});
+function mvCrop(id,dir){
+  var c0=crop(id);if(!c0)return;
+  var grp=c0.group||'field';
+  var ordered=cropOrdered();
+  var groupIds=ordered.filter(function(c){return (c.group||'field')===grp}).map(function(c){return c.id});
+  var gi=groupIds.indexOf(id),gj=gi+dir;
+  if(gi<0||gj<0||gj>=groupIds.length)return;
+  var list=ordered.map(function(c){return c.id});
+  var slots=[];
+  list.forEach(function(x,i){if(groupIds.indexOf(x)>-1)slots.push(i)});
+  var ng=groupIds.slice(),t=ng[gi];ng[gi]=ng[gj];ng[gj]=t;
+  slots.forEach(function(s,i){list[s]=ng[i]});
   if(!db.settings)db.settings={};
   db.settings.cropOrder=list;
   save();render();
@@ -976,15 +1067,19 @@ function adminSettings(){
     '<button class="btn" data-savesettings="1">حفظ</button>'+
     '<hr>'+syncCard()+adminLogo()+
     '<div class="sec-t"><h3>ترتيب المحاصيل</h3></div>'+
-    '<div class="hint">ده ترتيب ظهور المحاصيل في الصفحة الرئيسية. اللي فوق بيظهر الأول. الترتيب بيتحفظ مع الإعدادات.</div>'+
+    '<div class="hint">اسحب المحصول من المقبض ⠿ وحدده فوق أو تحت. الأسهم للتحريك خطوة واحدة. اللي فوق بيظهر الأول، والترتيب بيتحفظ مع الإعدادات.</div>'+
     GROUPS.map(function(g){
       var list=cropOrdered().filter(function(c){return (c.group||'field')===g.k});
       if(!list.length)return '';
       return '<div class="note" style="background:#f3f7f4;margin:10px 0 6px"><b>'+esc(g.n)+'</b></div>'+
         list.map(function(c){
-          return '<div class="ordrow"><span class="on">'+esc(c.name)+'</span>'+
-            '<button onclick="mvCrop(\''+c.id+'\',-1)" aria-label="فوق">▲</button>'+
-            '<button onclick="mvCrop(\''+c.id+'\',1)" aria-label="تحت">▼</button></div>';
+          return '<div class="ordrow" data-oid="'+c.id+'" data-g="'+g.k+'">'+
+            '<button class="ohandle" data-odrag="'+c.id+'" aria-label="اسحب لتغيير ترتيب '+esc(c.name)+'">'+GRIP_SVG+'</button>'+
+            '<span class="on">'+esc(c.name)+'</span>'+
+            '<span class="oarrows">'+
+              '<button class="oarr" onclick="mvCrop(\''+c.id+'\',-1)" aria-label="فوق">▲</button>'+
+              '<button class="oarr" onclick="mvCrop(\''+c.id+'\',1)" aria-label="تحت">▼</button>'+
+            '</span></div>';
         }).join('');
     }).join('')+
     '<div class="sec-t"><h3>نسخة احتياطية</h3></div>'+
@@ -1159,17 +1254,17 @@ function unpackDB(packed){
     if(Array.isArray(x)){x.forEach(walk);return}
     if(typeof x==='object'){for(var k in x)if(Object.prototype.hasOwnProperty.call(x,k))walk(x[k])}
   })(out);
-  var m=mediaCache(),bm=bakedMap();
+  var m=mediaCache(),bm=bakedMap(),got={};
   var missing=Object.keys(ids).filter(function(id){return !m[id]&&!bm[id]});
   var chain=Promise.resolve();
   missing.forEach(function(id){
     chain=chain.then(function(){
-      return fsGet('media/'+id).then(function(v){if(v)mediaPut(id,v)}).catch(function(){});
+      return fsGet('media/'+id).then(function(v){if(v){got[id]=v;mediaPut(id,v)}}).catch(function(){});
     });
   });
   return chain.then(function(){
     var cache=mediaCache();
-    var fix=function(s){var id=s.slice(3);return cache[id]||bm[id]||''};
+    var fix=function(s){var id=s.slice(3);return got[id]||cache[id]||bm[id]||''};
     (function walk(x){
       if(x==null)return;
       if(typeof x==='string')return;
@@ -1203,7 +1298,8 @@ function syncPull(force){
     if(!raw)return false;
     var p;try{p=JSON.parse(raw)}catch(e){return false}
     if(!p||!p.db)return false;
-    if(!force&&p.ts&&p.ts<=SYNC.ts)return false;
+    var needImg=((db&&db.crops)||[]).some(function(c){return !c.img||String(c.img).slice(0,3)==='@m:'});
+    if(!force&&p.ts&&p.ts<=SYNC.ts&&!needImg)return false;
     return unpackDB(p.db).then(function(clean){
       if(!clean)return false;
       db=clean;
