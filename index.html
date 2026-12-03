@@ -1139,7 +1139,7 @@ function fbSignIn(email,pw){
   });
 }
 function fsGet(path){
-  return fetch(fbBase()+path+'?key='+encodeURIComponent(FBCFG.apiKey)).then(function(r){
+  return fetch(fbBase()+path+'?key='+encodeURIComponent(FBCFG.apiKey),{cache:'no-store'}).then(function(r){
     if(r.status===404)return null;
     return r.json().then(function(j){
       if(!r.ok)throw new Error(fbErr(j));
@@ -1348,9 +1348,14 @@ function cacheMeta(){
   var dirty=SYNC.dirty?'1':'';
   stSet(CACHE_KEY,JSON.stringify({ts:SYNC.ts,dirty:dirty}));
 }
+function localStale(){
+  var cs=(db&&db.crops)||[];
+  if(!cs.length)return true;
+  return !cs.some(function(c){return c.img&&String(c.img).slice(0,5)==='data:'});
+}
 function syncPull(force){
   if(!fbOn()||SYNC.pulling)return Promise.resolve(false);
-  if(SYNC.dirty&&!force)return Promise.resolve(false);
+  if(SYNC.dirty&&!force&&!localStale())return Promise.resolve(false);
   SYNC.pulling=true;
   return fsGet('site/data').then(function(raw){
     if(!raw)return false;
@@ -1414,19 +1419,19 @@ function syncBoot(){
   try{var c=JSON.parse(stGet(CACHE_KEY)||'null');if(c&&c.ts)SYNC.ts=c.ts;if(c&&c.dirty)SYNC.dirty=true}catch(e){}
   try{SYNC.pushed=JSON.parse(stGet(MPUSH_KEY)||'{}')||{}}catch(e){SYNC.pushed={}}
   mediaCache();
-  setTimeout(function(){syncPull(false)},400);
+  setTimeout(function(){syncPull(localStale()?true:false)},400);
   document.addEventListener('visibilitychange',function(){
     if(document.hidden)return;
     if(Date.now()-(SYNC.lastCheck||0)<60000)return;
     SYNC.lastCheck=Date.now();
-    if(!SYNC.dirty&&fbOn())syncPull(false);
+    if(fbOn()&&(!SYNC.dirty||localStale()))syncPull(localStale()?true:false);
   });
 }
 function syncBanner(){
   if(!fbOn())return '';
   var s=sessGet();
   if(!s)return '<div class="note" style="background:#fef3c7;border-color:#fcd34d">التعديلات بتتحفظ على جهازك بس دلوقتي. سجّل الدخول من الإعدادات مرة واحدة عشان تظهر للمزارعين على طول.</div>';
-  if(SYNC.dirty)return '<div class="note" style="background:#fef3c7;border-color:#fcd34d">فيه تعديلات لسه مش مرفوعة. <button class="btn" style="margin-top:8px" data-fbpush="1">ارفع دلوقتي</button></div>';
+  if(SYNC.dirty)return '<div class="note" style="background:#fef3c7;border-color:#fcd34d">فيه تعديلات لسه مش مرفوعة. <button class="btn" style="margin-top:8px" data-fbpush="1">ارفع دلوقتي</button> <button class="btn" style="margin-top:8px" data-fbsync="1">جيب آخر نسخة من السحابة</button></div>';
   return '';
 }
 function syncCard(){
@@ -1881,7 +1886,7 @@ function homeVisits(){
 }
 /* ---------- events ---------- */
 document.addEventListener('click',function(e){
-  var t=e.target.closest('[data-adminlink],[data-pinset],[data-pinopen],[data-go],[data-crop],[data-problem],[data-nav],[data-tab],[data-savecrop],[data-saveprob],[data-saveprod],[data-savesettings],[data-resetcolors],[data-delcrop],[data-delprob],[data-delprod],[data-addprob],[data-addprod],[data-export],[data-reset],[data-settings],[data-savesvc],[data-delsvc],[data-savepay],[data-delrail],[data-railreset],[data-logoreset],[data-fbsignin],[data-fbpush],[data-fbtest],[data-fbout]');
+  var t=e.target.closest('[data-adminlink],[data-pinset],[data-pinopen],[data-go],[data-crop],[data-problem],[data-nav],[data-tab],[data-savecrop],[data-saveprob],[data-saveprod],[data-savesettings],[data-resetcolors],[data-delcrop],[data-delprob],[data-delprod],[data-addprob],[data-addprod],[data-export],[data-reset],[data-settings],[data-savesvc],[data-delsvc],[data-savepay],[data-delrail],[data-railreset],[data-logoreset],[data-fbsignin],[data-fbpush],[data-fbsync],[data-fbtest],[data-fbout]');
   if(!t)return;
   var d=t.dataset;
   if(d.fbsignin!==undefined){
@@ -1898,6 +1903,14 @@ document.addEventListener('click',function(e){
       toast(raw?'الاتصال شغال ✅':'الاتصال شغال — لسه مفيش بيانات مرفوعة');
     }).catch(function(e){
       SYNC.err=String((e&&e.message)||e);render();toast('الاتصال فشل: '+SYNC.err);
+    });
+    return;
+  }
+  if(d.fbsync!==undefined){
+    toast('بجيب آخر نسخة...');
+    syncPull(true).then(function(ok){
+      if(ok){buildRails(true);render();toast('اتحدثت من السحابة ✅')}
+      else toast('مفيش تحديث أو الاتصال فشل');
     });
     return;
   }
