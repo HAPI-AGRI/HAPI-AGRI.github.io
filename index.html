@@ -1149,6 +1149,24 @@ function fsGet(path){
     });
   });
 }
+function fsBatch(ids){
+  var names=ids.map(function(id){return fsDocs('media/'+id)});
+  return fetch('https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(FBCFG.projectId)+'/databases/(default)/documents:batchGet?key='+encodeURIComponent(FBCFG.apiKey),{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({documents:names})
+  }).then(function(r){
+    if(!r.ok)throw new Error('batch');
+    return r.json();
+  }).then(function(arr){
+    var out={};
+    (arr||[]).forEach(function(it){
+      var f=(it&&it.found&&it.found.fields)||null;
+      if(!f)return;
+      var v=f.payload?f.payload.stringValue:(f.src?f.src.stringValue:null);
+      if(v)out[String(it.found.name).split('/').pop()]=v;
+    });
+    return out;
+  });
+}
 function fsSet(path,field,val){
   return authTok().then(function(tok){
     var body={fields:{}};body.fields[field]={stringValue:val};
@@ -1246,6 +1264,8 @@ function packDB(obj){
   })(obj);
   return {db:obj,media:media};
 }
+/* صور محاصيل موجودة في السحابة بس مش مربوطة بالبطاقة — بترجع هنا */
+var ORPH={k9:'833tosx2tmf',k10:'1wqry8rx30bz',k11:'1ntjeczx2qlr',k12:'1blvspox2uoj',k13:'4oqwnix3juf',k14:'fbryt3x2twz',k15:'1k1gfhsx2umn',k16:'1q0wqabx2siv',k17:'c0fmb9x2neb'};
 function unpackDB(packed){
   var out=JSON.parse(JSON.stringify(packed)),ids={};
   (function walk(x){
@@ -1255,13 +1275,47 @@ function unpackDB(packed){
     if(typeof x==='object'){for(var k in x)if(Object.prototype.hasOwnProperty.call(x,k))walk(x[k])}
   })(out);
   var m=mediaCache(),bm=bakedMap(),got={};
+  (out.crops||[]).forEach(function(c){var o=ORPH[c.id];if(o&&!c.img)ids[o]=1});
   var missing=Object.keys(ids).filter(function(id){return !m[id]&&!bm[id]});
   var chain=Promise.resolve();
-  missing.forEach(function(id){
+  if(missing.length){
     chain=chain.then(function(){
-      return fsGet('media/'+id).then(function(v){if(v){got[id]=v;mediaPut(id,v)}}).catch(function(){});
+      var chunks=[],i;
+      for(i=0;i<missing.length;i+=50)chunks.push(missing.slice(i,i+50));
+      var c=Promise.resolve();
+      chunks.forEach(function(ch){
+        c=c.then(function(){
+          return fsBatch(ch).then(function(map){
+            Object.keys(map).forEach(function(id){got[id]=map[id]});
+          }).catch(function(){});
+        });
+      });
+      return c;
     });
-  });
+    chain=chain.then(function(){
+      var still=missing.filter(function(id){return !got[id]}),c=Promise.resolve();
+      still.forEach(function(id){
+        c=c.then(function(){
+          var tries=0;
+          function attempt(){
+            tries++;
+            return fsGet('media/'+id).then(function(v){
+              if(v){got[id]=v;return}
+              if(tries<3)return new Promise(function(r){setTimeout(r,300*tries)}).then(attempt);
+            }).catch(function(){
+              if(tries<3)return new Promise(function(r){setTimeout(r,300*tries)}).then(attempt);
+            });
+          }
+          return attempt();
+        });
+      });
+      return c;
+    });
+    chain=chain.then(function(){
+      var ks=Object.keys(got);
+      ks.slice(Math.max(0,ks.length-12)).forEach(function(id){mediaPut(id,got[id])});
+    });
+  }
   return chain.then(function(){
     var cache=mediaCache();
     var fix=function(s){var id=s.slice(3);return got[id]||cache[id]||bm[id]||''};
@@ -1283,6 +1337,10 @@ function unpackDB(packed){
         }
       }
     })(out);
+    (out.crops||[]).forEach(function(c){
+      var o=ORPH[c.id];
+      if(o&&!c.img){var v=got[o]||mediaCache()[o]||bm[o];if(v)c.img=v}
+    });
     return out;
   });
 }
