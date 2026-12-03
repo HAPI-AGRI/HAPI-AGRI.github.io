@@ -2180,7 +2180,25 @@ render();
 buildRails();
 syncBoot();
 
-try{if('serviceWorker' in navigator&&location.protocol==='https:')window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})})}catch(e){}
+try{
+if('serviceWorker' in navigator&&location.protocol==='https:'){
+  var hadCtrl=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange',function(){
+    if(!hadCtrl||window.__swReloaded)return;
+    window.__swReloaded=1;
+    try{location.reload()}catch(e){}
+  });
+  window.addEventListener('load',function(){
+    navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(function(reg){
+      try{reg.update()}catch(e){}
+      setInterval(function(){try{reg.update()}catch(e){}},60000);
+    }).catch(function(){});
+  });
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible'){try{navigator.serviceWorker.getRegistration().then(function(r){if(r)r.update()})}catch(e){}}
+  });
+}
+}catch(e){}
 trackVisit();
 
 /* ---------- inline SVG icons (replace every emoji so nothing shows as a box) ---------- */
