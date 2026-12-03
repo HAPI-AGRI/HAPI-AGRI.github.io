@@ -730,7 +730,7 @@ function homeView(){
     var open=S.openGroup===g.k;
     var items=list.map(function(c){
       var n=probsOf(c.id).length, pn=prodsOfCrop(c.id).length;
-      var im=isImg(c.img)?'<img class="cimg" src="'+c.img+'" alt="">':'<div class="ico">'+esc(c.icon||'🌱')+'</div>';
+      var im=isImg(c.img)?'<img class="cimg" src="'+c.img+'" alt="" loading="lazy" decoding="async">':'<div class="ico">'+esc(c.icon||'🌱')+'</div>';
       return '<button class="card" data-crop="'+c.id+'">'+im+'<div class="body">'+
         '<div class="nm">'+esc(c.name)+'</div>'+
         '<div class="mt">'+n+' مشكلة · '+pn+' منتج</div></div></button>';
@@ -1242,9 +1242,21 @@ function mediaCache(){
 function mediaPut(id,v){
   var m=mediaCache();m[id]=v;
   var all='';try{all=JSON.stringify(m)}catch(e){all=''}
-  if(all.length>2200000){
+  if(all.length>4200000){
     var ks=Object.keys(m),keep={};
-    ks.slice(Math.max(0,ks.length-12)).forEach(function(k){keep[k]=m[k]});
+    ks.slice(Math.max(0,ks.length-60)).forEach(function(k){keep[k]=m[k]});
+    SYNC.media=keep;all=JSON.stringify(keep);
+  }
+  if(!stSet(MEDIA_KEY,all)){SYNC.media={};stDel(MEDIA_KEY)}
+}
+function mediaPutMany(obj){
+  var m=mediaCache(),ks=Object.keys(obj);
+  if(!ks.length)return;
+  ks.forEach(function(id){m[id]=obj[id]});
+  var all='';try{all=JSON.stringify(m)}catch(e){all=''}
+  if(all.length>4200000){
+    var ak=Object.keys(m),keep={};
+    ak.slice(Math.max(0,ak.length-60)).forEach(function(k){keep[k]=m[k]});
     SYNC.media=keep;all=JSON.stringify(keep);
   }
   if(!stSet(MEDIA_KEY,all)){SYNC.media={};stDel(MEDIA_KEY)}
@@ -1273,8 +1285,6 @@ function packDB(obj){
   })(obj);
   return {db:obj,media:media};
 }
-/* صور محاصيل موجودة في السحابة بس مش مربوطة بالبطاقة — بترجع هنا */
-var ORPH={k9:'833tosx2tmf',k10:'1wqry8rx30bz',k11:'1ntjeczx2qlr',k12:'1blvspox2uoj',k13:'4oqwnix3juf',k14:'fbryt3x2twz',k15:'1k1gfhsx2umn',k16:'1q0wqabx2siv',k17:'c0fmb9x2neb'};
 function isImg(v){return typeof v==='string'&&v.slice(0,5)==='data:'}
 function resolveWalk(obj,get){
   (function walk(x){
@@ -1303,7 +1313,7 @@ function resolveImgs(target,need){
   (function next(){
     var ch=chunks.shift();
     if(!ch){
-      last.slice(Math.max(0,last.length-12)).forEach(function(id){if(got[id])mediaPut(id,got[id])});
+      mediaPutMany(got);
       return;
     }
     fsBatch(ch).then(function(map){
@@ -1326,10 +1336,8 @@ function unpackDB(packed){
     if(Array.isArray(x)){x.forEach(walk);return}
     if(typeof x==='object'){for(var k in x)if(Object.prototype.hasOwnProperty.call(x,k))walk(x[k])}
   })(out);
-  (out.crops||[]).forEach(function(c){var o=ORPH[c.id];if(o&&!c.img)ids[o]=1});
   var m=mediaCache(),bm=bakedMap();
   resolveWalk(out,function(id){return m[id]||bm[id]||null});
-  (out.crops||[]).forEach(function(c){var o=ORPH[c.id];if(o&&!isImg(c.img))c.img='@m:'+o});
   var need=Object.keys(ids).filter(function(id){return !m[id]&&!bm[id]});
   if(need.length)setTimeout(function(){resolveImgs(out,need)},30);
   return Promise.resolve(out);
